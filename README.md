@@ -22,7 +22,7 @@ Al modello arrivano solo i testi già anonimizzati: email e numeri di telefono n
 |---|---|
 | Linguaggio | Python 3.10+ |
 | Database | SQLite (`sqlite3` della libreria standard) |
-| LLM | Google Gemini tramite endpoint compatibile OpenAI, oppure Ollama in locale |
+| LLM | Google Gemini, LM Studio o Ollama, tutti tramite il client `openai` (API compatibile) |
 | Librerie | `openai`, `python-dotenv` |
 
 ## Struttura
@@ -58,7 +58,18 @@ GEMINI_API_KEY=la_tua_chiave
 GEMINI_MODEL=gemini-3.5-flash-lite
 ```
 
-Per usare **Ollama** in locale al posto di Gemini:
+Per usare **LM Studio** (in locale o su un altro PC della rete):
+
+```dotenv
+LLM_PROVIDER=lmstudio
+LMSTUDIO_BASE_URL=http://192.168.1.19:1234/v1
+LMSTUDIO_MODEL=nvidia/nemotron-3-nano-4b
+```
+
+LM Studio non supporta `response_format={"type": "json_object"}`: con questo provider la
+pipeline invia uno schema `json_schema` che vincola le chiavi `sentiment`, `critica`, `sintesi`.
+
+Per usare **Ollama** in locale:
 
 ```dotenv
 LLM_PROVIDER=ollama

@@ -46,12 +46,46 @@ def anonimizza_recensione(testo_grezzo: str) -> str:
     return re.sub(r"\s+([!?.,;:])", r"\1", testo)    # niente spazio prima della punteggiatura
 
 
-def crea_client() -> tuple[OpenAI, str]:
-    """Client OpenAI-compatibile: Gemini (default) oppure Ollama locale."""
+# LM Studio non accetta {"type": "json_object"}: richiede uno schema JSON esplicito.
+SCHEMA_CLASSIFICA = {
+    "type": "json_schema",
+    "json_schema": {
+        "name": "classificazione_recensione",
+        "strict": True,
+        "schema": {
+            "type": "object",
+            "properties": {
+                "sentiment": {"type": "string", "enum": sorted(SENTIMENT_AMMESSI)},
+                "critica": {"type": "boolean"},
+                "sintesi": {"type": "string"},
+            },
+            "required": ["sentiment", "critica", "sintesi"],
+            "additionalProperties": False,
+        },
+    },
+}
+JSON_OBJECT = {"type": "json_object"}
+
+
+def crea_client() -> tuple[OpenAI, str, dict]:
+    """Client OpenAI-compatibile scelto con LLM_PROVIDER: gemini (default), lmstudio, ollama.
+
+    Restituisce client, modello e il response_format supportato dal provider.
+    """
     load_dotenv()
-    if os.getenv("LLM_PROVIDER", "gemini").lower() == "ollama":
+    provider = os.getenv("LLM_PROVIDER", "gemini").strip().lower()
+
+    if provider == "lmstudio":
+        client = OpenAI(
+            base_url=os.getenv("LMSTUDIO_BASE_URL", "http://localhost:1234/v1"),
+            api_key="lm-studio",
+        )
+        return client, os.getenv("LMSTUDIO_MODEL", "nvidia/nemotron-3-nano-4b"), SCHEMA_CLASSIFICA
+
+    if provider == "ollama":
         client = OpenAI(base_url="http://localhost:11434/v1", api_key="ollama")
-        return client, os.getenv("OLLAMA_MODEL", "llama3.2")
+        return client, os.getenv("OLLAMA_MODEL", "llama3.2"), JSON_OBJECT
+
     chiave = os.getenv("GEMINI_API_KEY")
     if not chiave:
         raise SystemExit("GEMINI_API_KEY mancante: copia .env.example in .env e inserisci la chiave.")
@@ -60,14 +94,16 @@ def crea_client() -> tuple[OpenAI, str]:
         api_key=chiave,
         max_retries=6,  # backoff automatico sui 429 del piano gratuito
     )
-    return client, os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    return client, os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"), JSON_OBJECT
 
 
-def classifica_recensione_ai(client: OpenAI, model: str, testo_pulito: str) -> dict:
+def classifica_recensione_ai(
+    client: OpenAI, model: str, testo_pulito: str, response_format: dict = JSON_OBJECT
+) -> dict:
     risposta = client.chat.completions.create(
         model=model,
         temperature=0.0,
-        response_format={"type": "json_object"},
+        response_format=response_format,
         messages=[
             {"role": "system", "content": SYSTEM_PROMPT_CLASSIFICA},
             {"role": "user", "content": testo_pulito},
@@ -127,7 +163,7 @@ def genera_report(client: OpenAI, model: str, kpi: list[dict], sintesi: list[str
 
 
 def main() -> None:
-    client, model = crea_client()
+    client, model, formato = crea_client()
     db = RecensioniDB("feedback.db")
     db.crea_tabella()
     db.svuota()
@@ -135,7 +171,7 @@ def main() -> None:
 
     for i, grezza in enumerate(RECENSIONI_GREZZE, start=1):
         pulita = anonimizza_recensione(grezza)
-        esito = classifica_recensione_ai(client, model, pulita)
+        esito = classifica_recensione_ai(client, model, pulita, formato)
         db.salva_recensione(esito["sentiment"], esito["critica"], esito["sintesi"])
         sintesi.append(f"**{esito['sentiment']}** - {esito['sintesi']}")
         print(f"[{i}] {pulita}\n    -> {esito}")
