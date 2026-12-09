@@ -4,6 +4,8 @@ import html
 import json
 import os
 import re
+from datetime import date
+from pathlib import Path
 
 from dotenv import load_dotenv
 from openai import OpenAI
@@ -56,6 +58,7 @@ def crea_client() -> tuple[OpenAI, str]:
     client = OpenAI(
         base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
         api_key=chiave,
+        max_retries=6,  # backoff automatico sui 429 del piano gratuito
     )
     return client, os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
@@ -85,19 +88,64 @@ def classifica_recensione_ai(client: OpenAI, model: str, testo_pulito: str) -> d
     }
 
 
+SYSTEM_PROMPT_REPORT = (
+    "Sei un consulente che scrive per la direzione aziendale. In base ai KPI forniti, "
+    "redigi in italiano un riepilogo direzionale di 10-15 righe brevi in Markdown (senza titolo "
+    "principale): usa i sottotitoli ### Quadro generale, ### Criticità, ### Azioni consigliate "
+    "con elenchi puntati di una riga ciascuno. "
+    "Non inventare numeri diversi da quelli forniti."
+)
+
+
+def kpi_in_tabella_markdown(kpi: list[dict]) -> str:
+    righe = ["| Sentiment | Totale | Critiche |", "|---|---:|---:|"]
+    righe += [f"| {k['sentiment']} | {k['totale']} | {k['critiche']} |" for k in kpi]
+    totale = sum(k["totale"] for k in kpi)
+    critiche = sum(k["critiche"] for k in kpi)
+    righe.append(f"| **TOTALE** | **{totale}** | **{critiche}** |")
+    return "\n".join(righe)
+
+
+def genera_report(client: OpenAI, model: str, kpi: list[dict], sintesi: list[str]) -> str:
+    tabella = kpi_in_tabella_markdown(kpi)
+    elenco = "\n".join(f"- {s}" for s in sintesi)
+    risposta = client.chat.completions.create(
+        model=model,
+        temperature=0.2,
+        messages=[
+            {"role": "system", "content": SYSTEM_PROMPT_REPORT},
+            {"role": "user", "content": f"KPI:\n{tabella}\n\nSintesi recensioni:\n{elenco}"},
+        ],
+    )
+    riepilogo = (risposta.choices[0].message.content or "").strip()
+    return (
+        f"# Report Feedback Clienti\n\n_Generato il {date.today():%d/%m/%Y} - modello `{model}`_\n\n"
+        f"## KPI per sentiment\n\n{tabella}\n\n"
+        f"## Sintesi delle recensioni\n\n{elenco}\n\n"
+        f"## Riepilogo direzionale\n\n{riepilogo}\n"
+    )
+
+
 def main() -> None:
     client, model = crea_client()
     db = RecensioniDB("feedback.db")
     db.crea_tabella()
     db.svuota()
+    sintesi = []
 
     for i, grezza in enumerate(RECENSIONI_GREZZE, start=1):
         pulita = anonimizza_recensione(grezza)
         esito = classifica_recensione_ai(client, model, pulita)
         db.salva_recensione(esito["sentiment"], esito["critica"], esito["sintesi"])
+        sintesi.append(f"**{esito['sentiment']}** - {esito['sintesi']}")
         print(f"[{i}] {pulita}\n    -> {esito}")
 
+    kpi = db.estrai_statistiche()
     db.chiudi()
+
+    report = genera_report(client, model, kpi, sintesi)
+    Path("report_feedback.md").write_text(report, encoding="utf-8")
+    print("\nReport salvato in report_feedback.md")
 
 
 if __name__ == "__main__":
