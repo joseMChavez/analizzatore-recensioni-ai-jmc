@@ -62,7 +62,7 @@ Per usare **LM Studio** (in locale o su un altro PC della rete):
 
 ```dotenv
 LLM_PROVIDER=lmstudio
-LMSTUDIO_BASE_URL=http://192.168.1.19:1234/v1
+LMSTUDIO_BASE_URL=
 LMSTUDIO_MODEL=nvidia/nemotron-3-nano-4b
 ```
 

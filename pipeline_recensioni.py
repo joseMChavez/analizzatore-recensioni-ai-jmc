@@ -9,7 +9,6 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 from openai import OpenAI
-
 from storage_db import RecensioniDB
 
 RECENSIONI_GREZZE = [
