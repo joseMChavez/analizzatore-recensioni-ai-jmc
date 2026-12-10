@@ -179,7 +179,7 @@ def main() -> None:
     db.chiudi()
 
     report = genera_report(client, model, kpi, sintesi)
-    Path("report_feedback.md").write_text(report, encoding="utf-8")
+    Path("report_feedback2.md").write_text(report, encoding="utf-8")
     print("\nReport salvato in report_feedback.md")
 
 
